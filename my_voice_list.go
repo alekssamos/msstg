@@ -1,51 +1,120 @@
 package main
 
 import (
-	_ "embed"
-	"encoding/json"
+	"context"
 	"fmt"
 	"strings"
+	"sync"
+
+	"github.com/alekssamos/msstg/neuralvoices"
 )
 
-//go:embed voices_list.json
-var vj []byte
-
 type Voice struct {
-	Name           string `json:"Name"`
-	ShortName      string `json:"ShortName"`
-	Gender         string `json:"Gender"`
-	Locale         string `json:"Locale"`
-	SuggestedCodec string `json:"SuggestedCodec"`
-	FriendlyName   string `json:"FriendlyName"`
-	Status         string `json:"Status"`
-	Language       string
-	VoiceTag       VoiceTag `json:"VoiceTag"`
-}
-
-type VoiceTag struct {
-	ContentCategories  []string `json:"ContentCategories"`
-	VoicePersonalities []string `json:"VoicePersonalities"`
+	ShortName    string
+	Locale       string
+	FriendlyName string
 }
 
 // returns only voice name without locale and "Neural" word. E.G: Adri, Willem
 func (v Voice) OnlyName() string {
-	ss := strings.Split(v.ShortName, "-")
-	return strings.TrimSuffix(ss[2], "Neural")
+	parts := strings.Split(v.ShortName, "-")
+	if len(parts) >= 3 {
+		name := strings.Join(parts[2:], "-")
+		return strings.TrimSuffix(name, "Neural")
+	}
+	return strings.TrimSuffix(v.ShortName, "Neural")
 }
 
 func (v Voice) Country() string {
-	return strings.Split(strings.Split(v.FriendlyName, " - ")[1], " ")[0]
+	parts := strings.SplitN(v.FriendlyName, " - ", 2)
+	if len(parts) < 2 {
+		return v.Locale
+	}
+	return strings.Split(parts[1], " ")[0]
 }
 
+var (
+	voicesClientMu sync.Mutex
+	voicesClient   *neuralvoices.Client
+)
+
+func getVoicesClient() (*neuralvoices.Client, error) {
+	voicesClientMu.Lock()
+	defer voicesClientMu.Unlock()
+	if voicesClient != nil {
+		return voicesClient, nil
+	}
+	c, err := neuralvoices.New(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	voicesClient = c
+	return c, nil
+}
+
+var localeCountries = map[string]string{
+	"ru-RU": "Russia",
+	"uk-UA": "Ukraine",
+	"en-US": "United States",
+	"en-GB": "United Kingdom",
+	"de-DE": "Germany",
+	"fr-FR": "France",
+	"es-ES": "Spain",
+	"it-IT": "Italy",
+	"pt-BR": "Brazil",
+	"pt-PT": "Portugal",
+	"pl-PL": "Poland",
+	"tr-TR": "Turkey",
+	"kk-KZ": "Kazakhstan",
+	"zh-CN": "China",
+	"ja-JP": "Japan",
+	"ko-KR": "South Korea",
+	"nl-NL": "Netherlands",
+	"sv-SE": "Sweden",
+	"nb-NO": "Norway",
+	"da-DK": "Denmark",
+	"fi-FI": "Finland",
+	"cs-CZ": "Czechia",
+}
+
+func voiceFromShortName(shortName string) Voice {
+	parts := strings.Split(shortName, "-")
+	locale := ""
+	if len(parts) >= 3 {
+		locale = parts[0] + "-" + parts[1]
+	}
+	v := Voice{ShortName: shortName, Locale: locale}
+	country, ok := localeCountries[locale]
+	if !ok {
+		country = locale
+	}
+	if country == "" {
+		v.FriendlyName = fmt.Sprintf("Microsoft %s Online (Natural)", v.OnlyName())
+	} else {
+		v.FriendlyName = fmt.Sprintf("Microsoft %s Online (Natural) - %s (%s)", v.OnlyName(), country, locale)
+	}
+	return v
+}
+
+// ListVoices возвращает список голосов, доступных на сервере NeuralVoicesLocal.
 func ListVoices() ([]Voice, error) {
-	// Parse the JSON response.
-	var voices []Voice
-	err := json.Unmarshal(vj, &voices)
+	c, err := getVoicesClient()
+	if err != nil {
+		LogError(err)
+		return nil, err
+	}
+	names, err := c.VoicesList()
 	LogError(err)
 	if err != nil {
 		return nil, err
 	}
-
+	voices := make([]Voice, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name != "" {
+			voices = append(voices, voiceFromShortName(name))
+		}
+	}
 	return voices, nil
 }
 
@@ -63,9 +132,8 @@ func FindVoices(query string) ([]Voice, error) {
 	}
 	if len(foundVoices) > 0 {
 		return foundVoices, nil
-	} else {
-		return foundVoices, fmt.Errorf("the query %q yielded no results", query)
 	}
+	return foundVoices, fmt.Errorf("the query %q yielded no results", query)
 }
 
 func AllLocales() []string {
@@ -84,7 +152,7 @@ func AllCountries() []string {
 	sCountries := " "
 	voices, _ := ListVoices()
 	for _, v := range voices {
-		country := strings.Split(strings.Split(v.FriendlyName, " - ")[1], " ")[0]
+		country := v.Country()
 		if strings.Contains(sCountries, country) {
 			continue
 		}

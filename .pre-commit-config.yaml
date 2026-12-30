@@ -1,18 +1,47 @@
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: v6.0.0
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
       - id: check-yaml
       - id: check-added-large-files
       - id: no-commit-to-branch
-  - repo: https://github.com/dnephin/pre-commit-golang
-    rev: v0.5.1
+  - repo: local
     hooks:
-      - id: no-go-testing
+      - id: go-testing-check
+        name: go testing check
+        entry: go test ./...
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: golangci-lint
+        name: golangci-lint
+        entry: golangci-lint run ./...
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: go-unit-tests
+        name: go unit tests
+        entry: go test -tags=unit -timeout 30s -short -v ./...
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: go-critic
+        name: go critic
+        entry: go-critic check -disable=sloppyTypeAssert ./...
+        language: system
+        types: [go]
+        pass_filenames: false
       - id: go-mod-tidy
+        name: go mod tidy check
+        entry: go mod tidy -v
+        language: system
+        files: ^go.(mod|sum)$
+        pass_filenames: false
       - id: go-build
+        name: go build
+        entry: go build ./...
+        language: system
+        types: [go]
+        pass_filenames: false

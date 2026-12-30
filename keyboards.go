@@ -34,16 +34,20 @@ func BuildStartKeyboard() models.ReplyKeyboardMarkup {
 
 func BuildSettingsKeyboard(ctx context.Context) *models.InlineKeyboardMarkup {
 	u := USER(ctx)
-	vn := "_"
-	v, err := FindVoices(u.VoiceName)
-	LogError(err)
-	if err == nil {
-		vn = v[0].OnlyName()
+	vn := "по умолчанию"
+	if u.VoiceName != "" {
+		v, err := FindVoices(u.VoiceName)
+		LogError(err)
+		if err == nil && len(v) > 0 {
+			vn = v[0].OnlyName()
+		}
 	}
 	return &models.InlineKeyboardMarkup{
 		InlineKeyboard: [][]models.InlineKeyboardButton{
 			{
 				{Text: fmt.Sprintf("Выбрать голос \t 🗣 %s", vn), CallbackData: "selectvoice"},
+			}, {
+				{Text: fmt.Sprintf("Формат голосовых \t 🎧 %s", userVoiceFormat(u)), CallbackData: "selectformat"},
 			}, {
 				{Text: fmt.Sprintf("Изменить скорость речи \t 🎯 %d", u.VoiceRate), CallbackData: "selectrate"},
 			}, {
@@ -82,6 +86,26 @@ func BuildAdjustmentKeyboard(ctx context.Context, what adjustmentType) *models.I
 				{Text: fmt.Sprintf("🎯 %d", v), CallbackData: "currentvalue"},
 				{Text: "➕ +10", CallbackData: fmt.Sprintf("%s:+10", btn)},
 			},
+			CallbackOKButton,
+		},
+	}
+}
+
+// BuildFormatKeyboard строит клавиатуру выбора формата голосовых (wav/mp3/ogg).
+// Выбранный формат отмечен галочкой.
+func BuildFormatKeyboard(ctx context.Context) *models.InlineKeyboardMarkup {
+	current := userVoiceFormat(USER(ctx))
+	var row []models.InlineKeyboardButton
+	for _, f := range []string{"wav", "mp3", "ogg"} {
+		label := f
+		if f == current {
+			label = "✅ " + f
+		}
+		row = append(row, models.InlineKeyboardButton{Text: label, CallbackData: "format_" + f})
+	}
+	return &models.InlineKeyboardMarkup{
+		InlineKeyboard: [][]models.InlineKeyboardButton{
+			row,
 			CallbackOKButton,
 		},
 	}

@@ -4,21 +4,23 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
 
 type User struct {
-	ChatID     int64     `gorm:"primaryKey;not null;unique"`
-	CreatedAt  time.Time // Время создания записи (заполняется автоматически)
-	UpdatedAt  time.Time // Время последнего обновления записи (заполняется автоматически)
-	Lang       string    `gorm:"size:3;default:ru"`
-	VoiceName  string    `gorm:"size:64;default:ru-RU-SvetlanaNeural"`
-	VoiceRate  int       `gorm:"default:0"`
-	VoicePitch int       `gorm:"default:0"`
-	State      string    `gorm:"size:64;default:"`
-	Books      []Book    `gorm:"foreignKey:UserID"`
+	ChatID      int64     `gorm:"primaryKey;not null;unique"`
+	CreatedAt   time.Time // Время создания записи (заполняется автоматически)
+	UpdatedAt   time.Time // Время последнего обновления записи (заполняется автоматически)
+	Lang        string    `gorm:"size:3;default:ru"`
+	VoiceName   string    `gorm:"size:64"`
+	VoiceFormat string    `gorm:"size:4;default:ogg"`
+	VoiceRate   int       `gorm:"default:0"`
+	VoicePitch  int       `gorm:"default:0"`
+	State       string    `gorm:"size:64;default:"`
+	Books       []Book    `gorm:"foreignKey:UserID"`
 }
 
 type Book struct {
@@ -74,9 +76,13 @@ func (book *Book) BeforeCreate(tx *gorm.DB) (err error) {
 }
 
 func (book *Book) BeforeDelete(tx *gorm.DB) (err error) {
-	os.Remove(book.Filename)
+	if err := os.Remove(book.Filename); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if book.ConvertedFilename != "" {
-		os.Remove(book.ConvertedFilename)
+		if err := os.Remove(book.ConvertedFilename); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
 }
@@ -94,13 +100,11 @@ func (user *User) BeforeCreate(tx *gorm.DB) (err error) {
 // ctx getters
 
 func DB(ctx context.Context) *gorm.DB {
-	v := ctx.Value(ctxDbKey{})
-	switch x := v.(type) {
-	case *gorm.DB:
-		return x
-	default:
+	db, _ := ctx.Value(ctxDbKey{}).(*gorm.DB)
+	if db == nil {
 		panic("unknown var db type in ctx")
 	}
+	return db
 }
 
 func USER(ctx context.Context) *User {
@@ -112,4 +116,22 @@ func USER(ctx context.Context) *User {
 		fmt.Println("unknown var user type in ctx", x)
 		panic("unknown var user type in ctx")
 	}
+}
+
+// normalizeVoiceFormat приводит формат голосовых к одному из wav/mp3/ogg;
+// неизвестное или пустое значение заменяется на ogg по умолчанию.
+func normalizeVoiceFormat(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "wav", "mp3", "ogg":
+		return strings.ToLower(strings.TrimSpace(format))
+	default:
+		return "ogg"
+	}
+}
+
+func userVoiceFormat(u *User) string {
+	if u == nil {
+		return "ogg"
+	}
+	return normalizeVoiceFormat(u.VoiceFormat)
 }

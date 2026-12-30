@@ -13,7 +13,7 @@ import (
 
 func commandStartHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
 	text := `
-	Бот озвучит голосовые сообщения синтезатором речи от Microsoft.
+	Бот озвучит голосовые сообщения локальным синтезатором речи Neural Voices.
 	`
 	_, err := b.SendChatAction(ctx, &bot.SendChatActionParams{ChatID: update.Message.Chat.ID, Action: models.ChatActionTyping})
 	LogError(err)
@@ -75,6 +75,10 @@ func selectedVoiceCallbackHandler(ctx context.Context, b *bot.Bot, update *model
 	}
 	voices, err := FindVoices(v)
 	LogError(err)
+	if err != nil || len(voices) == 0 {
+		responseText = "Голос не найден"
+		return
+	}
 	u := USER(ctx)
 	DB(ctx).Model(&u).Update("VoiceName", voices[0].ShortName)
 	responseText = fmt.Sprintf("Голос успешно изменён: %s", voices[0].FriendlyName)
@@ -291,6 +295,60 @@ func dummyCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update
 	_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
 		CallbackQueryID: update.CallbackQuery.ID,
 		ShowAlert:       false,
+	})
+	LogError(err)
+}
+
+func selectFormatCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+		CallbackQueryID: update.CallbackQuery.ID,
+		ShowAlert:       false,
+	})
+	LogError(err)
+	kb := BuildFormatKeyboard(ctx)
+	_, err = b.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		Text:        "Выбор формата голосовых",
+		ReplyMarkup: kb,
+	})
+	LogError(err)
+}
+
+func selectedFormatCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	responseText := ""
+	defer (func() {
+		_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+			CallbackQueryID: update.CallbackQuery.ID,
+			Text:            responseText,
+			ShowAlert:       false,
+		})
+		LogError(err)
+	})()
+	format, ok := strings.CutPrefix(update.CallbackQuery.Data, "format_")
+	if !ok {
+		log.Println("selected format cut prefix error")
+		return
+	}
+	format = strings.ToLower(strings.TrimSpace(format))
+	switch format {
+	case "wav", "mp3", "ogg":
+	default:
+		log.Printf("unknown voice format %q\n", format)
+		return
+	}
+	u := USER(ctx)
+	err := DB(ctx).Model(&u).Update("VoiceFormat", format).Error
+	LogError(err)
+	if err == nil {
+		u.VoiceFormat = format
+		responseText = fmt.Sprintf("Формат голосовых изменён: %s", format)
+	}
+	kb := BuildFormatKeyboard(ctx)
+	_, err = b.EditMessageReplyMarkup(ctx, &bot.EditMessageReplyMarkupParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		ReplyMarkup: kb,
 	})
 	LogError(err)
 }

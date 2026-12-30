@@ -25,6 +25,8 @@ msstg is a Telegram bot for converting text to speech. It is completely free wit
 ## Running and Building
 Before running, export the environment variable `BOT_TOKEN` obtained from Telegram [Bot Father](https://t.me/BotFather).
 
+Speech synthesis uses the local NeuralVoicesLocal HTTP API (`http://127.0.0.1:8571` by default, override with `NEURALVOICES_URL`); its Go client lives in `neuralvoices/`. `ffmpeg` with `libmp3lame` is required to convert WAV to MP3 for Telegram.
+
 You can download the ready builds from the GitHub releases page.
 
 ### Build

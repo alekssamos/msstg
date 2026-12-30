@@ -11,12 +11,13 @@ import (
 
 func voiceMessageHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
 	text := update.Message.Text
-	writeMedia := fmt.Sprintf("%d_%d.mp3", update.Message.Chat.ID, update.Message.ID)
 	user := USER(ctx)
+	format := userVoiceFormat(user)
+	writeMedia := fmt.Sprintf("%d_%d.%s", update.Message.Chat.ID, update.Message.ID, format)
 	_, err := b.SendChatAction(ctx, &bot.SendChatActionParams{ChatID: update.Message.Chat.ID, Action: models.ChatActionRecordVoice})
 	LogError(err)
-	if !Speak(text, user.VoiceName, writeMedia, user.VoiceRate, user.VoicePitch, 0) {
-		os.Remove(writeMedia)
+	if !Speak(ctx, text, user.VoiceName, writeMedia, user.VoiceRate, user.VoicePitch, 0, format) {
+		LogError(os.Remove(writeMedia))
 		text = "Произошла ошибка."
 		p := &bot.SendMessageParams{ChatID: update.Message.Chat.ID, Text: text}
 		_, err = b.SendMessage(ctx, p)
@@ -26,14 +27,25 @@ func voiceMessageHandler(ctx context.Context, b *bot.Bot, update *models.Update)
 	f, err := os.OpenFile(writeMedia, os.O_RDONLY, 0644)
 	LogError(err)
 	defer (func() {
-		f.Close()
-		os.Remove(writeMedia)
+		LogError(f.Close())
+		LogError(os.Remove(writeMedia))
 	})()
-	duration, err := DurationMp3(writeMedia, BITRATE)
+	duration, err := GetDuration(writeMedia)
 	LogError(err)
-	_, err = b.SendChatAction(ctx, &bot.SendChatActionParams{ChatID: update.Message.Chat.ID, Action: models.ChatActionUploadDocument})
+	upload := &models.InputFileUpload{Filename: writeMedia, Data: f}
+	action := models.ChatActionUploadDocument
+	if format == "ogg" {
+		action = models.ChatActionUploadVoice
+	}
+	_, err = b.SendChatAction(ctx, &bot.SendChatActionParams{ChatID: update.Message.Chat.ID, Action: action})
 	LogError(err)
-	p := &bot.SendAudioParams{ChatID: update.Message.Chat.ID, Duration: duration, Audio: &models.InputFileUpload{Filename: writeMedia, Data: f}}
-	_, err = b.SendAudio(ctx, p)
+	switch format {
+	case "ogg":
+		_, err = b.SendVoice(ctx, &bot.SendVoiceParams{ChatID: update.Message.Chat.ID, Duration: duration, Voice: upload})
+	case "wav":
+		_, err = b.SendDocument(ctx, &bot.SendDocumentParams{ChatID: update.Message.Chat.ID, Document: upload})
+	default:
+		_, err = b.SendAudio(ctx, &bot.SendAudioParams{ChatID: update.Message.Chat.ID, Duration: duration, Audio: upload})
+	}
 	LogError(err)
 }

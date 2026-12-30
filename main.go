@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 
 	"github.com/glebarez/sqlite"
 	"github.com/go-telegram/bot"
@@ -16,14 +15,26 @@ import (
 	"gorm.io/gorm"
 )
 
-var mu sync.Mutex
-
 type ctxDbKey struct{}
 type ctxUserKey struct{}
 
 func init() {
-	err := godotenv.Load()
-	Must(err)
+	if fi, err := os.Stat(".env"); err == nil && !fi.IsDir() {
+		Must(godotenv.Load())
+	}
+}
+
+// validateBotToken проверяет, что токен похож на токен Telegram-бота
+// (<id>:<secret>). Иначе Telegram отвечает на getMe «Not Found», что
+// непонятно выглядит в логе.
+func validateBotToken(token string) error {
+	if token == "" {
+		return fmt.Errorf("BOT_TOKEN не задан: добавьте BOT_TOKEN=... в .env или экспортируйте переменную окружения")
+	}
+	if !strings.Contains(token, ":") {
+		return fmt.Errorf("BOT_TOKEN имеет неверный формат: ожидается <id>:<secret> от @BotFather (в значении нет двоеточия)")
+	}
+	return nil
 }
 
 func main() {
@@ -51,6 +62,8 @@ func main() {
 		bot.WithCallbackQueryDataHandler("selectvoice", bot.MatchTypePrefix, selectVoiceCallbackHandler),
 		bot.WithCallbackQueryDataHandler("selectrate", bot.MatchTypePrefix, selectRateCallbackHandler),
 		bot.WithCallbackQueryDataHandler("selectpitch", bot.MatchTypePrefix, selectPitchCallbackHandler),
+		bot.WithCallbackQueryDataHandler("selectformat", bot.MatchTypePrefix, selectFormatCallbackHandler),
+		bot.WithCallbackQueryDataHandler("format_", bot.MatchTypePrefix, selectedFormatCallbackHandler),
 		bot.WithCallbackQueryDataHandler("voice_", bot.MatchTypePrefix, selectedVoiceCallbackHandler),
 		bot.WithCallbackQueryDataHandler("rate:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),
 		bot.WithCallbackQueryDataHandler("pitch:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),
@@ -60,7 +73,15 @@ func main() {
 		bot.WithMiddlewares(dbUser),
 	}
 
-	b, err := bot.New(os.Getenv("BOT_TOKEN"), opts...)
+	token := strings.TrimSpace(os.Getenv("BOT_TOKEN"))
+	if err := validateBotToken(token); err != nil {
+		cwd, _ := os.Getwd()
+		_, envErr := os.Stat(".env")
+		log.Printf("%s (cwd: %s, .env найден: %v)\n", err.Error(), cwd, envErr == nil)
+		return
+	}
+
+	b, err := bot.New(token, opts...)
 	if err != nil {
 		log.Println(err.Error())
 		return
