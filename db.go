@@ -30,6 +30,9 @@ type Book struct {
 	UpdatedAt         time.Time  // Время последнего обновления записи (заполняется автоматически)
 	Filename          string     `gorm:"size:256;not null;unique"`
 	ConvertedFilename string     `gorm:"size:256;unique"`
+	VoiceName         string     `gorm:"size:64"`
+	VoiceRate         int        `gorm:"default:0"`
+	VoicePitch        int        `gorm:"default:0"`
 	BookParts         []BookPart `gorm:"foreignKey:BookID"`
 }
 
@@ -61,6 +64,9 @@ func checkFile(filename string) error {
 // hooks:
 
 func (book *Book) BeforeCreate(tx *gorm.DB) (err error) {
+	if book.VoiceRate < -100 || book.VoiceRate > 100 || book.VoicePitch < -100 || book.VoicePitch > 100 {
+		return fmt.Errorf("voice rate and voice pitch must be value between from -100 to +100")
+	}
 	var result error
 	result = checkFile(book.Filename)
 	if result != nil {
