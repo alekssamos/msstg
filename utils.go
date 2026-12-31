@@ -42,7 +42,7 @@ var translitMap = map[string]string{
 
 func isOneOf(s string, args ...string) bool {
 	s = strings.ToLower(s)
-	if s[0] != '/' {
+	if s == "" || s[0] != '/' {
 		return false
 	}
 	// check if s has prefix args[all]
