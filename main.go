@@ -56,6 +56,7 @@ func main() {
 		return
 	}
 	ctx = context.WithValue(ctx, ctxDbKey{}, db.WithContext(ctx))
+	go BookWorker(ctx)
 	// telegram
 	opts := []bot.Option{
 		bot.WithDefaultHandler(handler),
@@ -108,7 +109,9 @@ func handler(ctx context.Context, b *bot.Bot, update *models.Update) {
 		commandFindVoiceHandler(ctx, b, update)
 	default:
 		isCommand = false
-		if len(text) > 0 {
+		if update.Message.Document != nil {
+			bookFileMessageHandler(ctx, b, update)
+		} else if len(text) > 0 {
 			voiceMessageHandler(ctx, b, update)
 		}
 	}
