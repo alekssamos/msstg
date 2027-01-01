@@ -144,7 +144,7 @@ func testZipNames(t *testing.T, path string) []string {
 	if err != nil {
 		t.Fatalf("open zip %s: %v", path, err)
 	}
-	defer zr.Close()
+	defer func() { LogError(zr.Close()) }()
 	names := make([]string, 0, len(zr.File))
 	for _, f := range zr.File {
 		names = append(names, f.Name)
