@@ -5,7 +5,12 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // this is an mp3 file or not?
@@ -293,4 +298,67 @@ func DurationMp3(filename string, bitrate int) (int, error) {
 	}
 	audioSize := max(stat.Size()-id3v2TagSize(filename), 0)
 	return int(audioSize * int64(8) / int64(bitrate)), nil
+}
+
+// chapterNumberFromAudio достаёт номер главы из имени файла части вида
+// "1_2.mp3" (глава_часть).
+func chapterNumberFromAudio(name string) (uint, bool) {
+	base := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
+	num, _, ok := strings.Cut(base, "_")
+	if !ok {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(num, 10, 64)
+	if err != nil || v == 0 {
+		return 0, false
+	}
+	return uint(v), true
+}
+
+// Concat склеивает mp3-части одной главы в chapter<N>.mp3 через ffmpeg concat.
+// В папке с mp3 создаётся input.txt со списком файлов; имя результата берётся
+// из номера главы в имени первой части ("1_2.mp3" → chapter1.mp3).
+// Возвращает путь к склеенному файлу или "" при ошибке.
+func Concat(audios []string) string {
+	if len(audios) == 0 {
+		return ""
+	}
+	dir := filepath.Dir(audios[0])
+	var list strings.Builder
+	for _, a := range audios {
+		name := filepath.Base(a)
+		name = strings.ReplaceAll(name, "'", `'\''`)
+		fmt.Fprintf(&list, "file '%s'\n", name)
+	}
+	inputPath := filepath.Join(dir, "input.txt")
+	if err := os.WriteFile(inputPath, []byte(list.String()), 0644); err != nil {
+		log.Printf("concat: write %s: %v", inputPath, err)
+		return ""
+	}
+	chapter := uint(1)
+	if n, ok := chapterNumberFromAudio(audios[0]); ok {
+		chapter = n
+	}
+	outName := fmt.Sprintf("chapter%d.mp3", chapter)
+	outPath := filepath.Join(dir, outName)
+	cmd := exec.Command("ffmpeg",
+		"-y", "-hide_banner", "-loglevel", "error",
+		"-f", "concat", "-safe", "0",
+		"-i", "input.txt",
+		"-c:a", "copy",
+		outName,
+	)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		log.Printf("concat %s: %v: %s", outPath, err, strings.TrimSpace(string(out)))
+		LogError(os.Remove(outPath))
+		return ""
+	}
+	if fi, err := os.Stat(outPath); err != nil || fi.Size() == 0 {
+		log.Printf("concat %s: result missing or empty: %v", outPath, err)
+		LogError(os.Remove(outPath))
+		return ""
+	}
+	return outPath
 }

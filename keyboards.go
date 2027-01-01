@@ -54,8 +54,6 @@ func BuildSettingsKeyboard(ctx context.Context) *models.InlineKeyboardMarkup {
 				{Text: fmt.Sprintf("Изменить высоту голоса \t 🎯 %d", u.VoicePitch), CallbackData: "selectpitch"},
 			}, {
 				{Text: fmt.Sprintf("Отправка книг \t 📦 %s", bookDeliveryLabel(userBookDelivery(u))), CallbackData: "selectbookdelivery"},
-			}, {
-				{Text: fmt.Sprintf("Размер части книги \t 📏 %d", userBookSplitMax(u)), CallbackData: "selectbooksplit"},
 			},
 			CallbackCancelButton,
 		},
@@ -143,25 +141,4 @@ func BuildBookDeliveryKeyboard(ctx context.Context) *models.InlineKeyboardMarkup
 			CallbackOKButton,
 		},
 	}
-}
-
-// BuildBookSplitKeyboard строит клавиатуру выбора максимального размера
-// части книги в символах; выбранный вариант отмечен галочкой.
-func BuildBookSplitKeyboard(ctx context.Context) *models.InlineKeyboardMarkup {
-	current := userBookSplitMax(USER(ctx))
-	var rows [][]models.InlineKeyboardButton
-	var row []models.InlineKeyboardButton
-	for i, v := range bookSplitPresets {
-		label := fmt.Sprintf("%d", v)
-		if v == current {
-			label = "✅ " + label
-		}
-		row = append(row, models.InlineKeyboardButton{Text: label, CallbackData: fmt.Sprintf("booksplit_%d", v)})
-		if len(row) == 3 || i == len(bookSplitPresets)-1 {
-			rows = append(rows, row)
-			row = nil
-		}
-	}
-	rows = append(rows, CallbackOKButton)
-	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }

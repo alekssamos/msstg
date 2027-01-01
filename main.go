@@ -66,8 +66,6 @@ func main() {
 		bot.WithCallbackQueryDataHandler("format_", bot.MatchTypePrefix, selectedFormatCallbackHandler),
 		bot.WithCallbackQueryDataHandler("selectbookdelivery", bot.MatchTypePrefix, selectBookDeliveryCallbackHandler),
 		bot.WithCallbackQueryDataHandler("bookdelivery_", bot.MatchTypePrefix, selectedBookDeliveryCallbackHandler),
-		bot.WithCallbackQueryDataHandler("selectbooksplit", bot.MatchTypePrefix, selectBookSplitCallbackHandler),
-		bot.WithCallbackQueryDataHandler("booksplit_", bot.MatchTypePrefix, selectedBookSplitCallbackHandler),
 		bot.WithCallbackQueryDataHandler("voice_", bot.MatchTypePrefix, selectedVoiceCallbackHandler),
 		bot.WithCallbackQueryDataHandler("rate:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),
 		bot.WithCallbackQueryDataHandler("pitch:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),

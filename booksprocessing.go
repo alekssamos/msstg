@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,16 @@ const (
 	bookAudioDir = "audio"
 	// bookArchiveDir — каталог для zip-архивов с озвученными книгами.
 	bookArchiveDir = "zips"
-	// bookArchiveMaxBytes — максимальный размер одного zip-архива.
-	// В Telegram Bot API лимит на отправляемый файл — 50 МБ, берём с запасом.
-	bookArchiveMaxBytes = 45 << 20
+	// MB и GB — размеры в байтах, в духе time.Minute/time.Second.
+	MB = 1 << 20
+	GB = 1 << 30
 )
+
+// bookArchiveMaxBytes — максимальный размер одного zip-архива.
+// По умолчанию 45 * MB: обычный Telegram Bot API не принимает файлы больше 50 МБ.
+// При запуске через локальный telegram-bot-api с Premium-аккаунтом лимит 4 ГБ —
+// можно поставить, например, 2*GB или 4*GB.
+var bookArchiveMaxBytes int64 = 45 * MB
 
 // BooksQueue передаёт идентификаторы книг воркерам обработки.
 var BooksQueue = make(chan uint)
@@ -95,7 +102,7 @@ func processBook(ctx context.Context, b bookMessenger, bookID uint) {
 		}
 		return
 	}
-	maxChars := userBookSplitMax(&user)
+	maxChars := bookSplitMaxChars
 	minChars := maxChars - 1000
 	if minChars < 1 {
 		minChars = 1
@@ -117,7 +124,7 @@ func processBook(ctx context.Context, b bookMessenger, bookID uint) {
 		}
 		return
 	}
-	if err := os.MkdirAll(bookAudioDir, 0755); err != nil {
+	if err := os.MkdirAll(bookAudioDirFor(book.ID), 0755); err != nil {
 		log.Printf("create audio dir: %v", err)
 		return
 	}
@@ -126,10 +133,16 @@ func processBook(ctx context.Context, b bookMessenger, bookID uint) {
 		return
 	}
 	voiced := voiceBookParts(ctx, &book, parts)
-	fmt.Printf("Книга %d разобрана: %d частей, озвучено: %d\n", bookID, len(parts), voiced)
+	audioChapters := concatBookChapters(parts)
+	fmt.Printf("Книга %d разобрана: %d частей, озвучено: %d, глав: %d\n", bookID, len(parts), voiced, len(audioChapters))
 	if b != nil {
-		deliverBook(ctx, b, &book, &user, title, parts, voiced)
+		deliverBook(ctx, b, &book, &user, title, parts, voiced, audioChapters)
 	}
+}
+
+// bookAudioDirFor возвращает каталог с mp3 одного издания книги.
+func bookAudioDirFor(bookID uint) string {
+	return filepath.Join(bookAudioDir, fmt.Sprintf("%d", bookID))
 }
 
 // voiceBookParts озвучивает части книги в mp3 через Speak, не более
@@ -138,6 +151,12 @@ func processBook(ctx context.Context, b bookMessenger, bookID uint) {
 func voiceBookParts(ctx context.Context, book *Book, parts []BookPart) int {
 	sem := make(chan struct{}, bookSpeakWorkers)
 	results := make(chan voiceResult, len(parts))
+	partNums := make([]int, len(parts))
+	perChapter := make(map[uint]int)
+	for i, p := range parts {
+		perChapter[p.Chapter]++
+		partNums[i] = perChapter[p.Chapter]
+	}
 
 	var wg sync.WaitGroup
 	for i := range parts {
@@ -152,7 +171,7 @@ func voiceBookParts(ctx context.Context, book *Book, parts []BookPart) int {
 			defer func() { <-sem }()
 
 			part := &parts[i]
-			filename := filepath.Join(bookAudioDir, fmt.Sprintf("%d_%d.mp3", book.ID, part.ID))
+			filename := filepath.Join(bookAudioDirFor(book.ID), fmt.Sprintf("%d_%d.mp3", part.Chapter, partNums[i]))
 			if !Speak(ctx, part.Text, book.VoiceName, filename, book.VoiceRate, book.VoicePitch, 0, "mp3") {
 				log.Printf("book %d part %d: voice failed", book.ID, part.ID)
 				return
@@ -178,6 +197,45 @@ func voiceBookParts(ctx context.Context, book *Book, parts []BookPart) int {
 	return voiced
 }
 
+// bookChapter — склеенный mp3 одной главы книги.
+type bookChapter struct {
+	Chapter uint
+	Path    string
+	Size    int64
+}
+
+// concatBookChapters склеивает озвученные части каждой главы в один файл
+// chapter<N>.mp3 через ffmpeg concat. Возвращает главы в порядке номеров.
+func concatBookChapters(parts []BookPart) []bookChapter {
+	byChapter := make(map[uint][]string)
+	for _, p := range parts {
+		if p.AudioFilename == "" {
+			continue
+		}
+		byChapter[p.Chapter] = append(byChapter[p.Chapter], p.AudioFilename)
+	}
+	nums := make([]uint, 0, len(byChapter))
+	for ch := range byChapter {
+		nums = append(nums, ch)
+	}
+	sort.Slice(nums, func(i, j int) bool { return nums[i] < nums[j] })
+	chapters := make([]bookChapter, 0, len(nums))
+	for _, ch := range nums {
+		path := Concat(byChapter[ch])
+		if path == "" {
+			log.Printf("chapter %d: concat failed", ch)
+			continue
+		}
+		fi, err := os.Stat(path)
+		if err != nil || fi.IsDir() {
+			log.Printf("chapter %d: %s: %v", ch, path, err)
+			continue
+		}
+		chapters = append(chapters, bookChapter{Chapter: ch, Path: path, Size: fi.Size()})
+	}
+	return chapters
+}
+
 // bookZipEntry — файл, который кладётся в zip-архив книги.
 type bookZipEntry struct {
 	name string
@@ -185,35 +243,30 @@ type bookZipEntry struct {
 	size int64
 }
 
-// bookArchive — собранный zip-архив с озвученными частями книги.
+// bookArchive — собранный zip-архив с озвученными главами книги.
 type bookArchive struct {
 	Path  string
-	Parts int
+	Files int
 	Size  int64
 }
 
-// buildBookArchives упаковывает озвученные части книги в zip-архивы не больше
-// maxBytes каждый (Telegram не принимает файлы больше 50 МБ). В архивах mp3
-// лежат под именами chapter_NNN_part_NNN.mp3. Возвращает список архивов.
-func buildBookArchives(bookID uint, parts []BookPart, maxBytes int64) ([]bookArchive, error) {
+// buildBookArchives упаковывает склеенные главы книги в zip-архивы не больше
+// maxBytes каждый. В архивах главы лежат под именами chapter<N>.mp3.
+// Возвращает список архивов.
+func buildBookArchives(bookID uint, chapters []bookChapter, maxBytes int64) ([]bookArchive, error) {
 	if err := os.MkdirAll(bookArchiveDir, 0755); err != nil {
 		return nil, err
 	}
-	entries := make([]bookZipEntry, 0, len(parts))
-	perChapter := make(map[uint]int)
-	for _, p := range parts {
-		if p.AudioFilename == "" {
-			continue
-		}
-		fi, err := os.Stat(p.AudioFilename)
+	entries := make([]bookZipEntry, 0, len(chapters))
+	for _, c := range chapters {
+		fi, err := os.Stat(c.Path)
 		if err != nil || fi.IsDir() {
-			log.Printf("book %d part %d: audio file %q: %v", bookID, p.ID, p.AudioFilename, err)
+			log.Printf("book %d chapter %d: audio file %q: %v", bookID, c.Chapter, c.Path, err)
 			continue
 		}
-		perChapter[p.Chapter]++
 		entries = append(entries, bookZipEntry{
-			name: fmt.Sprintf("chapter_%03d_part_%03d.mp3", p.Chapter, perChapter[p.Chapter]),
-			path: p.AudioFilename,
+			name: filepath.Base(c.Path),
+			path: c.Path,
 			size: fi.Size(),
 		})
 	}
@@ -247,7 +300,7 @@ func buildBookArchives(bookID uint, parts []BookPart, maxBytes int64) ([]bookArc
 		if err != nil {
 			return archives, err
 		}
-		archives = append(archives, bookArchive{Path: path, Parts: len(group), Size: size})
+		archives = append(archives, bookArchive{Path: path, Files: len(group), Size: size})
 	}
 	return archives, nil
 }
@@ -297,8 +350,8 @@ func writeBookArchive(path string, entries []bookZipEntry) (int64, error) {
 }
 
 // deliverBook отправляет пользователю готовую книгу: архивом (zip) или
-// отдельными mp3-файлами — в зависимости от настройки пользователя.
-func deliverBook(ctx context.Context, b bookMessenger, book *Book, user *User, title string, parts []BookPart, voiced int) {
+// отдельными mp3-главами — в зависимости от настройки пользователя.
+func deliverBook(ctx context.Context, b bookMessenger, book *Book, user *User, title string, parts []BookPart, voiced int, chapters []bookChapter) {
 	chatID := book.UserID
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -312,21 +365,29 @@ func deliverBook(ctx context.Context, b bookMessenger, book *Book, user *User, t
 		LogError(err)
 		return
 	}
+	if len(chapters) == 0 {
+		_, err := b.SendMessage(ctx, &bot.SendMessageParams{
+			ChatID: chatID,
+			Text:   fmt.Sprintf("Не удалось склеить озвученные главы книги «%s».", title),
+		})
+		LogError(err)
+		return
+	}
 
 	var text string
 	switch userBookDelivery(user) {
 	case "files":
-		sent := sendBookParts(ctx, b, chatID, title, parts)
-		text = fmt.Sprintf("Книга «%s» готова: озвучено %d из %d частей, отправлено файлов: %d.", title, voiced, len(parts), sent)
+		sent := sendBookChapters(ctx, b, chatID, title, chapters)
+		text = fmt.Sprintf("Книга «%s» готова: озвучено %d из %d частей, глав: %d, отправлено файлов: %d.", title, voiced, len(parts), len(chapters), sent)
 	default:
-		archives, err := buildBookArchives(book.ID, parts, bookArchiveMaxBytes)
+		archives, err := buildBookArchives(book.ID, chapters, bookArchiveMaxBytes)
 		if err != nil {
 			log.Printf("book %d: build archives: %v", book.ID, err)
 			text = fmt.Sprintf("Книга «%s» озвучена, но собрать архив не удалось.", title)
 			break
 		}
 		sent := sendBookArchives(ctx, b, chatID, title, archives)
-		text = fmt.Sprintf("Книга «%s» готова: озвучено %d из %d частей, архивов: %d.", title, voiced, len(parts), sent)
+		text = fmt.Sprintf("Книга «%s» готова: озвучено %d из %d частей, глав: %d, архивов: %d.", title, voiced, len(parts), len(chapters), sent)
 	}
 	_, err := b.SendMessage(ctx, &bot.SendMessageParams{ChatID: chatID, Text: text})
 	LogError(err)
@@ -362,27 +423,22 @@ func sendBookArchives(ctx context.Context, b bookMessenger, chatID int64, title 
 	return sent
 }
 
-// sendBookParts отправляет озвученные части книги отдельными mp3-файлами.
-func sendBookParts(ctx context.Context, b bookMessenger, chatID int64, title string, parts []BookPart) int {
+// sendBookChapters отправляет склеенные главы книги отдельными mp3-файлами.
+func sendBookChapters(ctx context.Context, b bookMessenger, chatID int64, title string, chapters []bookChapter) int {
 	sent := 0
-	partNum := 0
-	for _, p := range parts {
-		if p.AudioFilename == "" {
-			continue
-		}
-		f, err := os.Open(p.AudioFilename)
+	for _, c := range chapters {
+		f, err := os.Open(c.Path)
 		if err != nil {
-			log.Printf("open part %d: %v", p.ID, err)
+			log.Printf("open chapter %d: %v", c.Chapter, err)
 			continue
 		}
-		partNum++
-		duration, err := GetDuration(p.AudioFilename)
+		duration, err := GetDuration(c.Path)
 		LogError(err)
 		_, err = b.SendAudio(ctx, &bot.SendAudioParams{
 			ChatID:   chatID,
-			Audio:    &models.InputFileUpload{Filename: filepath.Base(p.AudioFilename), Data: f},
+			Audio:    &models.InputFileUpload{Filename: filepath.Base(c.Path), Data: f},
 			Duration: duration,
-			Title:    fmt.Sprintf("%s — глава %d, часть %d", title, p.Chapter, partNum),
+			Title:    fmt.Sprintf("%s — глава %d", title, c.Chapter),
 		})
 		LogError(f.Close())
 		if err != nil {

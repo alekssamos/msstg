@@ -21,7 +21,6 @@ type User struct {
 	VoicePitch   int       `gorm:"default:0"`
 	State        string    `gorm:"size:64;default:"`
 	BookDelivery string    `gorm:"size:8;default:zip"` // zip или files
-	BookSplitMax int       `gorm:"default:29000"`      // максимум символов в части книги
 	Books        []Book    `gorm:"foreignKey:UserID"`
 }
 
@@ -147,12 +146,8 @@ func userVoiceFormat(u *User) string {
 
 const (
 	defaultBookDelivery = "zip"
-	defaultBookSplitMax = 29000
-	minBookSplitMax     = 1000
+	bookSplitMaxChars   = 29000 // максимум символов в части книги
 )
-
-// bookSplitPresets — варианты размера части книги (символов), предлагаемые в настройках.
-var bookSplitPresets = []int{5000, 10000, 15000, 20000, 29000}
 
 // normalizeBookDelivery приводит способ отправки книг к zip или files;
 // неизвестное или пустое значение заменяется на zip по умолчанию.
@@ -170,19 +165,4 @@ func userBookDelivery(u *User) string {
 		return defaultBookDelivery
 	}
 	return normalizeBookDelivery(u.BookDelivery)
-}
-
-// normalizeBookSplitMax ограничивает размер части книги допустимым диапазоном.
-func normalizeBookSplitMax(v int) int {
-	if v < minBookSplitMax || v > defaultBookSplitMax {
-		return defaultBookSplitMax
-	}
-	return v
-}
-
-func userBookSplitMax(u *User) int {
-	if u == nil {
-		return defaultBookSplitMax
-	}
-	return normalizeBookSplitMax(u.BookSplitMax)
 }

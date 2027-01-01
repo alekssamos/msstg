@@ -16,10 +16,10 @@ msstg is a Telegram bot for converting text to speech. It is completely free wit
 - [x] Voice rate selection via buttons
 - [ ] Voice rate selection via commands
 - [ ] Support for text files in various formats (txt, docx, fb2, epub)
-- [x] Splitting books into chapters with configurable parameters
+- [x] Splitting books into chapters and concatenating parts of a chapter into one file
 - [x] Sending audio chapters of books as a zip archive instead of individual files with configurable parameters
 
-Books uploaded to the bot are parsed, voiced part by part (up to 3 parts at once) and sent back to the user: by default as zip archives (`zips/`, split at 45 MB to fit Telegram limits) or as individual mp3 files. Delivery mode and the maximum book part size (characters) are configured in `/settings`.
+Books uploaded to the bot are parsed, voiced part by part (up to 3 parts at once) and concatenated per chapter into `chapter1.mp3`, `chapter2.mp3`, … via ffmpeg concat, then sent back to the user: by default as zip archives (`zips/`) or as individual chapter mp3 files. Delivery mode is configured in `/settings`. The archive size limit is `bookArchiveMaxBytes` in `booksprocessing.go` — 45 MB by default (plain Telegram Bot API limit); with a local telegram-bot-api and Premium it can be raised using the `MB`/`GB` constants, e.g. `2 * GB` or `4 * GB`.
 
 ## Author
 [@alekssamos](https://github.com/alekssamos)

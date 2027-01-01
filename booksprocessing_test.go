@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,6 +67,10 @@ func TestProcessBookLive(t *testing.T) {
 	}
 	if dur, err := GetDuration(parts[0].AudioFilename); err != nil || dur <= 0 {
 		t.Fatalf("GetDuration = %d, %v", dur, err)
+	}
+	chapterFile := filepath.Join(bookAudioDirFor(book.ID), "chapter1.mp3")
+	if !IsMp3(chapterFile) {
+		t.Fatalf("нет склеенной главы %s", chapterFile)
 	}
 
 	// Несколько частей: проверяем параллельную озвучку и сохранение имён.
@@ -165,16 +170,16 @@ func TestBuildBookArchives(t *testing.T) {
 		}
 		return p
 	}
-	parts := []BookPart{
-		{ID: 1, Chapter: 1, AudioFilename: makeAudio("1.mp3")},
-		{ID: 2, Chapter: 1, AudioFilename: makeAudio("2.mp3")},
-		{ID: 3, Chapter: 1, AudioFilename: makeAudio("3.mp3")},
-		{ID: 4, Chapter: 2, AudioFilename: makeAudio("4.mp3")},
-		{ID: 5, Chapter: 2, AudioFilename: makeAudio("5.mp3")},
-		{ID: 6, Chapter: 2}, // не озвучена — пропускается
+	chapters := []bookChapter{
+		{Chapter: 1, Path: makeAudio("chapter1.mp3")},
+		{Chapter: 2, Path: makeAudio("chapter2.mp3")},
+		{Chapter: 3, Path: makeAudio("chapter3.mp3")},
+		{Chapter: 4, Path: makeAudio("chapter4.mp3")},
+		{Chapter: 5, Path: makeAudio("chapter5.mp3")},
+		{Chapter: 6, Path: filepath.Join(dir, "missing.mp3")}, // файла нет — пропускается
 	}
 
-	archives, err := buildBookArchives(7, parts, 250)
+	archives, err := buildBookArchives(7, chapters, 250)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,9 +187,9 @@ func TestBuildBookArchives(t *testing.T) {
 		t.Fatalf("archives = %d, want 3", len(archives))
 	}
 	wantNames := [][]string{
-		{"chapter_001_part_001.mp3", "chapter_001_part_002.mp3"},
-		{"chapter_001_part_003.mp3", "chapter_002_part_001.mp3"},
-		{"chapter_002_part_002.mp3"},
+		{"chapter1.mp3", "chapter2.mp3"},
+		{"chapter3.mp3", "chapter4.mp3"},
+		{"chapter5.mp3"},
 	}
 	for i, a := range archives {
 		if want := filepath.Join(bookArchiveDir, fmt.Sprintf("book_7_%d.zip", i+1)); a.Path != want {
@@ -197,7 +202,7 @@ func TestBuildBookArchives(t *testing.T) {
 	}
 
 	// Всё помещается в один архив — имя book_<id>.zip.
-	single, err := buildBookArchives(7, parts[:2], 1000)
+	single, err := buildBookArchives(7, chapters[:2], 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,12 +222,13 @@ func TestDeliverBook(t *testing.T) {
 	}
 	defer func() { _ = os.Chdir(oldWd) }()
 
-	if err := os.MkdirAll(bookAudioDir, 0755); err != nil {
+	bookDir := bookAudioDirFor(5)
+	if err := os.MkdirAll(bookDir, 0755); err != nil {
 		t.Fatal(err)
 	}
 	// Валидный для GetDuration mp3: ID3-заголовок + 6000 байт (1 секунда).
 	makeMp3 := func(name string) string {
-		p := filepath.Join(bookAudioDir, name)
+		p := filepath.Join(bookDir, name)
 		data := append([]byte{'I', 'D', '3', 4, 0, 0, 0, 0, 0, 0}, make([]byte, 6000)...)
 		if err := os.WriteFile(p, data, 0o644); err != nil {
 			t.Fatal(err)
@@ -232,43 +238,111 @@ func TestDeliverBook(t *testing.T) {
 	parts := []BookPart{
 		{ID: 1, Chapter: 1, AudioFilename: makeMp3("1_1.mp3")},
 		{ID: 2, Chapter: 1, AudioFilename: makeMp3("1_2.mp3")},
-		{ID: 3, Chapter: 2, AudioFilename: makeMp3("1_3.mp3")},
+		{ID: 3, Chapter: 2, AudioFilename: makeMp3("2_1.mp3")},
+	}
+	chapters := []bookChapter{
+		{Chapter: 1, Path: makeMp3("chapter1.mp3")},
+		{Chapter: 2, Path: makeMp3("chapter2.mp3")},
 	}
 	book := &Book{ID: 5, UserID: 42}
 
 	// Режим zip: один документ-архив, после отправки архив удалён с диска.
 	fm := &fakeMessenger{}
-	deliverBook(context.Background(), fm, book, &User{BookDelivery: "zip"}, "Тестовая книга", parts, 3)
+	deliverBook(context.Background(), fm, book, &User{BookDelivery: "zip"}, "Тестовая книга", parts, 3, chapters)
 	if len(fm.docs) != 1 || fm.docs[0] != "book_5.zip" {
 		t.Fatalf("zip docs = %v", fm.docs)
 	}
 	if len(fm.audios) != 0 {
 		t.Fatalf("zip audios = %v", fm.audios)
 	}
-	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "архивов: 1") || !strings.Contains(fm.messages[0], "озвучено 3 из 3") {
+	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "архивов: 1") || !strings.Contains(fm.messages[0], "озвучено 3 из 3") || !strings.Contains(fm.messages[0], "глав: 2") {
 		t.Fatalf("zip messages = %v", fm.messages)
 	}
 	if entries, err := os.ReadDir(bookArchiveDir); err != nil || len(entries) != 0 {
 		t.Fatalf("archives не удалены: %v, %v", entries, err)
 	}
 
-	// Режим files: три аудиофайла, без документов.
+	// Режим files: две аудио-главы, без документов.
 	fm = &fakeMessenger{}
-	deliverBook(context.Background(), fm, book, &User{BookDelivery: "files"}, "Тестовая книга", parts, 3)
-	if len(fm.audios) != 3 || len(fm.docs) != 0 {
+	deliverBook(context.Background(), fm, book, &User{BookDelivery: "files"}, "Тестовая книга", parts, 3, chapters)
+	if len(fm.audios) != 2 || len(fm.docs) != 0 {
 		t.Fatalf("files audios = %v, docs = %v", fm.audios, fm.docs)
 	}
-	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "отправлено файлов: 3") {
+	if fm.audios[0] != "chapter1.mp3" || fm.audios[1] != "chapter2.mp3" {
+		t.Fatalf("files audios = %v", fm.audios)
+	}
+	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "отправлено файлов: 2") {
 		t.Fatalf("files messages = %v", fm.messages)
 	}
 
 	// Ни одной озвученной части — сообщение об ошибке.
 	fm = &fakeMessenger{}
-	deliverBook(context.Background(), fm, book, &User{}, "Тестовая книга", nil, 0)
+	deliverBook(context.Background(), fm, book, &User{}, "Тестовая книга", nil, 0, nil)
 	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "Не удалось озвучить") {
 		t.Fatalf("fail messages = %v", fm.messages)
 	}
 	if len(fm.docs) != 0 || len(fm.audios) != 0 {
 		t.Fatalf("fail sent files: docs=%v audios=%v", fm.docs, fm.audios)
+	}
+
+	// Части озвучены, но склеить главы не удалось.
+	fm = &fakeMessenger{}
+	deliverBook(context.Background(), fm, book, &User{}, "Тестовая книга", parts, 3, nil)
+	if len(fm.messages) != 1 || !strings.Contains(fm.messages[0], "Не удалось склеить") {
+		t.Fatalf("concat fail messages = %v", fm.messages)
+	}
+	if len(fm.docs) != 0 || len(fm.audios) != 0 {
+		t.Fatalf("concat fail sent files: docs=%v audios=%v", fm.docs, fm.audios)
+	}
+}
+
+func TestConcat(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg недоступен")
+	}
+	dir := t.TempDir()
+	makeTone := func(name string) {
+		cmd := exec.Command("ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+			"-f", "lavfi", "-i", "sine=frequency=440:duration=1",
+			"-ac", "1", "-ar", "24000", "-c:a", "libmp3lame", "-b:a", "48k",
+			filepath.Join(dir, name))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("ffmpeg %s: %v: %s", name, err, out)
+		}
+	}
+	makeTone("2_1.mp3")
+	makeTone("2_2.mp3")
+	out := Concat([]string{filepath.Join(dir, "2_1.mp3"), filepath.Join(dir, "2_2.mp3")})
+	if want := filepath.Join(dir, "chapter2.mp3"); out != want {
+		t.Fatalf("Concat = %q, want %q", out, want)
+	}
+	if !IsMp3(out) {
+		t.Fatalf("%s не mp3", out)
+	}
+	if dur, err := GetDuration(out); err != nil || dur <= 0 {
+		t.Fatalf("GetDuration = %d, %v", dur, err)
+	}
+	outStat, err := os.Stat(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inStat, err := os.Stat(filepath.Join(dir, "2_1.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outStat.Size() <= inStat.Size() {
+		t.Fatalf("размер concat %d не больше одной части %d", outStat.Size(), inStat.Size())
+	}
+	list, err := os.ReadFile(filepath.Join(dir, "input.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantList := "file '2_1.mp3'\nfile '2_2.mp3'\n"
+	if string(list) != wantList {
+		t.Fatalf("input.txt = %q, want %q", list, wantList)
+	}
+
+	if got := Concat(nil); got != "" {
+		t.Fatalf("Concat(nil) = %q, want empty", got)
 	}
 }
