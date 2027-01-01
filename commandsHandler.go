@@ -352,3 +352,112 @@ func selectedFormatCallbackHandler(ctx context.Context, b *bot.Bot, update *mode
 	})
 	LogError(err)
 }
+
+func selectBookDeliveryCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+		CallbackQueryID: update.CallbackQuery.ID,
+		ShowAlert:       false,
+	})
+	LogError(err)
+	kb := BuildBookDeliveryKeyboard(ctx)
+	_, err = b.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		Text:        "Выбор способа отправки книг",
+		ReplyMarkup: kb,
+	})
+	LogError(err)
+}
+
+func selectedBookDeliveryCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	responseText := ""
+	defer func() {
+		_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+			CallbackQueryID: update.CallbackQuery.ID,
+			Text:            responseText,
+			ShowAlert:       false,
+		})
+		LogError(err)
+	}()
+	delivery, ok := strings.CutPrefix(update.CallbackQuery.Data, "bookdelivery_")
+	if !ok {
+		log.Println("selected book delivery cut prefix error")
+		return
+	}
+	delivery = strings.ToLower(strings.TrimSpace(delivery))
+	switch delivery {
+	case "zip", "files":
+	default:
+		log.Printf("unknown book delivery %q\n", delivery)
+		return
+	}
+	u := USER(ctx)
+	err := DB(ctx).Model(&u).Update("BookDelivery", delivery).Error
+	LogError(err)
+	if err == nil {
+		u.BookDelivery = delivery
+		responseText = fmt.Sprintf("Отправка книг изменена: %s", bookDeliveryLabel(delivery))
+	}
+	kb := BuildBookDeliveryKeyboard(ctx)
+	_, err = b.EditMessageReplyMarkup(ctx, &bot.EditMessageReplyMarkupParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		ReplyMarkup: kb,
+	})
+	LogError(err)
+}
+
+func selectBookSplitCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+		CallbackQueryID: update.CallbackQuery.ID,
+		ShowAlert:       false,
+	})
+	LogError(err)
+	kb := BuildBookSplitKeyboard(ctx)
+	_, err = b.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		Text:        "Выбор размера части книги (в символах)",
+		ReplyMarkup: kb,
+	})
+	LogError(err)
+}
+
+func selectedBookSplitCallbackHandler(ctx context.Context, b *bot.Bot, update *models.Update) {
+	responseText := ""
+	defer func() {
+		_, err := b.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{
+			CallbackQueryID: update.CallbackQuery.ID,
+			Text:            responseText,
+			ShowAlert:       false,
+		})
+		LogError(err)
+	}()
+	raw, ok := strings.CutPrefix(update.CallbackQuery.Data, "booksplit_")
+	if !ok {
+		log.Println("selected book split cut prefix error")
+		return
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		log.Printf("invalid book split value %q: %v\n", raw, err)
+		return
+	}
+	if v < minBookSplitMax || v > defaultBookSplitMax {
+		return
+	}
+	u := USER(ctx)
+	err = DB(ctx).Model(&u).Update("BookSplitMax", v).Error
+	LogError(err)
+	if err == nil {
+		u.BookSplitMax = v
+		responseText = fmt.Sprintf("Размер части книги изменён: %d", v)
+	}
+	kb := BuildBookSplitKeyboard(ctx)
+	_, err = b.EditMessageReplyMarkup(ctx, &bot.EditMessageReplyMarkupParams{
+		ChatID:      update.CallbackQuery.Message.Message.Chat.ID,
+		MessageID:   update.CallbackQuery.Message.Message.ID,
+		ReplyMarkup: kb,
+	})
+	LogError(err)
+}

@@ -11,16 +11,18 @@ import (
 )
 
 type User struct {
-	ChatID      int64     `gorm:"primaryKey;not null;unique"`
-	CreatedAt   time.Time // Время создания записи (заполняется автоматически)
-	UpdatedAt   time.Time // Время последнего обновления записи (заполняется автоматически)
-	Lang        string    `gorm:"size:3;default:ru"`
-	VoiceName   string    `gorm:"size:64"`
-	VoiceFormat string    `gorm:"size:4;default:ogg"`
-	VoiceRate   int       `gorm:"default:0"`
-	VoicePitch  int       `gorm:"default:0"`
-	State       string    `gorm:"size:64;default:"`
-	Books       []Book    `gorm:"foreignKey:UserID"`
+	ChatID       int64     `gorm:"primaryKey;not null;unique"`
+	CreatedAt    time.Time // Время создания записи (заполняется автоматически)
+	UpdatedAt    time.Time // Время последнего обновления записи (заполняется автоматически)
+	Lang         string    `gorm:"size:3;default:ru"`
+	VoiceName    string    `gorm:"size:64"`
+	VoiceFormat  string    `gorm:"size:4;default:ogg"`
+	VoiceRate    int       `gorm:"default:0"`
+	VoicePitch   int       `gorm:"default:0"`
+	State        string    `gorm:"size:64;default:"`
+	BookDelivery string    `gorm:"size:8;default:zip"` // zip или files
+	BookSplitMax int       `gorm:"default:29000"`      // максимум символов в части книги
+	Books        []Book    `gorm:"foreignKey:UserID"`
 }
 
 type Book struct {
@@ -141,4 +143,46 @@ func userVoiceFormat(u *User) string {
 		return "ogg"
 	}
 	return normalizeVoiceFormat(u.VoiceFormat)
+}
+
+const (
+	defaultBookDelivery = "zip"
+	defaultBookSplitMax = 29000
+	minBookSplitMax     = 1000
+)
+
+// bookSplitPresets — варианты размера части книги (символов), предлагаемые в настройках.
+var bookSplitPresets = []int{5000, 10000, 15000, 20000, 29000}
+
+// normalizeBookDelivery приводит способ отправки книг к zip или files;
+// неизвестное или пустое значение заменяется на zip по умолчанию.
+func normalizeBookDelivery(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "files":
+		return "files"
+	default:
+		return defaultBookDelivery
+	}
+}
+
+func userBookDelivery(u *User) string {
+	if u == nil {
+		return defaultBookDelivery
+	}
+	return normalizeBookDelivery(u.BookDelivery)
+}
+
+// normalizeBookSplitMax ограничивает размер части книги допустимым диапазоном.
+func normalizeBookSplitMax(v int) int {
+	if v < minBookSplitMax || v > defaultBookSplitMax {
+		return defaultBookSplitMax
+	}
+	return v
+}
+
+func userBookSplitMax(u *User) int {
+	if u == nil {
+		return defaultBookSplitMax
+	}
+	return normalizeBookSplitMax(u.BookSplitMax)
 }

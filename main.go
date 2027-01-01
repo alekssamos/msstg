@@ -56,7 +56,6 @@ func main() {
 		return
 	}
 	ctx = context.WithValue(ctx, ctxDbKey{}, db.WithContext(ctx))
-	go BookWorker(ctx)
 	// telegram
 	opts := []bot.Option{
 		bot.WithDefaultHandler(handler),
@@ -65,6 +64,10 @@ func main() {
 		bot.WithCallbackQueryDataHandler("selectpitch", bot.MatchTypePrefix, selectPitchCallbackHandler),
 		bot.WithCallbackQueryDataHandler("selectformat", bot.MatchTypePrefix, selectFormatCallbackHandler),
 		bot.WithCallbackQueryDataHandler("format_", bot.MatchTypePrefix, selectedFormatCallbackHandler),
+		bot.WithCallbackQueryDataHandler("selectbookdelivery", bot.MatchTypePrefix, selectBookDeliveryCallbackHandler),
+		bot.WithCallbackQueryDataHandler("bookdelivery_", bot.MatchTypePrefix, selectedBookDeliveryCallbackHandler),
+		bot.WithCallbackQueryDataHandler("selectbooksplit", bot.MatchTypePrefix, selectBookSplitCallbackHandler),
+		bot.WithCallbackQueryDataHandler("booksplit_", bot.MatchTypePrefix, selectedBookSplitCallbackHandler),
 		bot.WithCallbackQueryDataHandler("voice_", bot.MatchTypePrefix, selectedVoiceCallbackHandler),
 		bot.WithCallbackQueryDataHandler("rate:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),
 		bot.WithCallbackQueryDataHandler("pitch:", bot.MatchTypePrefix, selectedRatePitchCallbackHandler),
@@ -87,6 +90,7 @@ func main() {
 		log.Println(err.Error())
 		return
 	}
+	go BookWorker(ctx, b)
 
 	fmt.Println("Starting bot...")
 	_, err = b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: []models.BotCommand{{Command: "settings", Description: "Открыть настройки бота"}}})
