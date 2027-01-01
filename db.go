@@ -37,12 +37,13 @@ type Book struct {
 }
 
 type BookPart struct {
-	ID        uint      `gorm:"primaryKey"`
-	CreatedAt time.Time // Время создания записи (заполняется автоматически)
-	UpdatedAt time.Time // Время последнего обновления записи (заполняется автоматически)
-	Chapter   uint
-	Text      string `gorm:"size:60000"`
-	BookID    uint   // Внешний ключ
+	ID            uint      `gorm:"primaryKey"`
+	CreatedAt     time.Time // Время создания записи (заполняется автоматически)
+	UpdatedAt     time.Time // Время последнего обновления записи (заполняется автоматически)
+	Chapter       uint
+	Text          string `gorm:"size:60000"`
+	BookID        uint   // Внешний ключ
+	AudioFilename string `gorm:"size:256"` // Имя mp3-файла с озвучкой части
 }
 
 // helpers
